@@ -3,7 +3,8 @@ pipeline {
 
     environment {
         DOCKERHUB_CREDENTIALS = credentials('dockerhub-creds')
-        DOCKERHUB_USERNAME = 'himanthatharid'
+        DOCKERHUB_USERNAME = 'himanthatharidu
+        '
     }
     stages {
         stage('SCM Checkout') {
