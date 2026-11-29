@@ -1,0 +1,31 @@
+pipline{
+    agent any
+    tools { nodejs 'node20'}
+
+    stages{
+        stage('checkout'){
+            steps { checkout scm }
+        }
+        stage('install & test backend'){
+            steps {
+                dir('backend'){
+                    sh 'npm ci'
+                    sh 'npm test'
+                }
+            }
+        }
+        stage('Install & Build frontend') {
+            steps {
+                dir('frontend'){
+                    sh 'npm ci'
+                    sh 'npm run build'
+                }
+            }
+        }
+
+        post{
+            success { echo 'CI PASSED'}
+            failure { echo 'CI FAILED'}
+        }
+    }
+}
