@@ -9,16 +9,16 @@ pipline{
         stage('install & test backend'){
             steps {
                 dir('backend'){
-                    sh 'npm ci'
-                    sh 'npm test'
+                    bat 'npm ci'
+                    bat 'npm test'
                 }
             }
         }
         stage('Install & Build frontend') {
             steps {
                 dir('frontend'){
-                    sh 'npm ci'
-                    sh 'npm run build'
+                    bat 'npm ci'
+                    bat 'npm run build'
                 }
             }
         }
