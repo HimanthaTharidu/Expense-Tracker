@@ -1,0 +1,54 @@
+pipeline {
+    agent any
+
+    environment {
+        DOCKERHUB_CREDENTIALS = credentials('dockerhub-creds')
+        DOCKERHUB_USERNAME = 'himanthatharidu'
+    }
+    stages {
+        stage('SCM Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+        stage('Build Backend Docker Image') {
+            steps {
+                bat 'docker build -t %DOCKERHUB_USERNAME%/expense-tracker-backend:%BUILD_NUMBER% ./backend'
+            }
+        }
+        stage('Build Frontend Docker Image') {
+            steps {
+                bat 'docker build -t %DOCKERHUB_USERNAME%/expense-tracker-frontend:%BUILD_NUMBER% ./frontend'
+            }
+        }
+        stage ('Login to Docker Hub'){
+            steps {
+                bat 'echo %DOCKERHUB_CREDENTIALS_PSW% | docker login -u %DOCKERHUB_CREDENTIALS_USR% --password-stdin'
+            }
+        }
+        stage ('Push Images') {
+            steps {
+                bat 'docker push %DOCKERHUB_USERNAME%/expense-tracker-backend:%BUILD_NUMBER%'
+                bat 'docker push %DOCKERHUB_USERNAME%/expense-tracker-frontend:%BUILD_NUMBER%'
+            }
+        }
+        stage ('Deploy'){
+            steps {
+                bat 'docker compose down'
+                bat 'docker compose up -d --build'
+            }
+        }
+    }
+
+    post {
+        success {
+            echo 'CD PASSED - images pushed and stack deployed'
+        }
+        failure {
+            echo 'CD FAILED'
+        }
+        always {
+            bat 'docker logout'
+        }
+    }
+}
