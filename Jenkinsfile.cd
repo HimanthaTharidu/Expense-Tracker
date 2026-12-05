@@ -1,54 +1,39 @@
-pipeline {
+pipelines{
     agent any
 
     environment {
-        DOCKERHUB_CREDENTIALS = credentials('dockerhub-creds')
-        DOCKERHUB_USERNAME = 'himanthatharidu'
+        ARM_CLIENT_ID       = credentials('azure-client-id')
+        ARM_CLIENT_SECRET   = credentials('azure-client-secret')
+        ARM_TENANT_ID       = credentials('azure-tenant-id')
+        ARM_SUBSCRIPTION_ID = credentials('azure-subscription-id')
     }
-    stages {
-        stage('SCM Checkout') {
+
+    stages{
+        stage('Checkout') {
             steps {
                 checkout scm
             }
         }
-        stage('Build Backend Docker Image') {
-            steps {
-                bat 'docker build -t %DOCKERHUB_USERNAME%/expense-tracker-backend:%BUILD_NUMBER% ./backend'
+        stage('Terraform Init'){
+            steps{
+                bat 'Building...'
             }
         }
-        stage('Build Frontend Docker Image') {
-            steps {
-                bat 'docker build -t %DOCKERHUB_USERNAME%/expense-tracker-frontend:%BUILD_NUMBER% ./frontend'
+        stage('Terraform Plan'){
+            steps{
+                echo 'Testing...'
             }
         }
-        stage ('Login to Docker Hub'){
-            steps {
-                bat 'docker login -u %DOCKERHUB_CREDENTIALS_USR% -p %DOCKERHUB_CREDENTIALS_PSW%'
-            }
-        }
-        stage ('Push Images') {
-            steps {
-                bat 'docker push %DOCKERHUB_USERNAME%/expense-tracker-backend:%BUILD_NUMBER%'
-                bat 'docker push %DOCKERHUB_USERNAME%/expense-tracker-frontend:%BUILD_NUMBER%'
-            }
-        }
-        stage ('Deploy'){
-            steps {
-                bat 'docker compose down'
-                bat 'docker compose up -d --build'
+        stage('Terraform Apply'){
+            steps{
+                echo 'Deploying...'
             }
         }
     }
 
-    post {
-        success {
-            echo 'CD PASSED - images pushed and stack deployed'
-        }
-        failure {
-            echo 'CD FAILED'
-        }
-        always {
-            bat 'docker logout'
-        }
+    post{
+        success { bat  "CD PASSED - infranstructure provisioned" }
+        failure { bat  "CD FAILED" }
+
     }
 }

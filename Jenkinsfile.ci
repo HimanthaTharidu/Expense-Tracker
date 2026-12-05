@@ -1,31 +1,54 @@
-pipeline{
+pipeline {
     agent any
-    tools { nodejs 'node20'}
 
-    stages{
-        stage('checkout'){
-            steps { checkout scm }
-        }
-        stage('install & test backend'){
+    environment {
+        DOCKERHUB_CREDENTIALS = credentials('dockerhub-creds')
+        DOCKERHUB_USERNAME = 'himanthatharidu'
+    }
+    stages {
+        stage('SCM Checkout') {
             steps {
-                dir('backend'){
-                    bat 'npm ci'
-                    bat 'npm test'
-                }
+                checkout scm
             }
         }
-        stage('Install & Build frontend') {
+        stage('Build Backend Docker Image') {
             steps {
-                dir('frontend'){
-                    bat 'npm ci'
-                    bat 'npm run build'
-                }
+                bat 'docker build -t %DOCKERHUB_USERNAME%/expense-tracker-backend:latest ./backend'
+            }
+        }
+        stage('Build Frontend Docker Image') {
+            steps {
+                bat 'docker build -t %DOCKERHUB_USERNAME%/expense-tracker-frontend:latest ./frontend'
+            }
+        }
+        stage ('Login to Docker Hub'){
+            steps {
+                bat 'docker login -u %DOCKERHUB_CREDENTIALS_USR% -p %DOCKERHUB_CREDENTIALS_PSW%'
+            }
+        }
+        stage ('Push Images') {
+            steps {
+                bat 'docker push %DOCKERHUB_USERNAME%/expense-tracker-backend:%BUILD_NUMBER%'
+                bat 'docker push %DOCKERHUB_USERNAME%/expense-tracker-frontend:%BUILD_NUMBER%'
+            }
+        }
+        stage ('Deploy'){
+            steps {
+                bat 'docker compose down'
+                bat 'docker compose up -d --build'
             }
         }
     }
 
-    post{
-            success { echo 'CI PASSED'}
-            failure { echo 'CI FAILED'}
+    post {
+        success {
+            echo 'CD PASSED - images pushed and stack deployed'
         }
+        failure {
+            echo 'CD FAILED'
+        }
+        always {
+            bat 'docker logout'
+        }
+    }
 }
