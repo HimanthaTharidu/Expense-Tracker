@@ -28,16 +28,16 @@ pipeline {
         }
         stage ('Push Images') {
             steps {
-                bat 'docker push %DOCKERHUB_USERNAME%/expense-tracker-backend:%BUILD_NUMBER%'
-                bat 'docker push %DOCKERHUB_USERNAME%/expense-tracker-frontend:%BUILD_NUMBER%'
+                bat 'docker push %DOCKERHUB_USERNAME%/expense-tracker-backend:latest'
+                bat 'docker push %DOCKERHUB_USERNAME%/expense-tracker-frontend:latest'
             }
         }
-        stage ('Deploy'){
-            steps {
-                bat 'docker compose down'
-                bat 'docker compose up -d --build'
-            }
-        }
+        // stage ('Deploy'){
+        //     steps {
+        //         bat 'docker compose down'
+        //         bat 'docker compose up -d --build'
+        //     }
+        // }
     }
 
     post {
