@@ -1,6 +1,11 @@
 pipeline {
     agent any
 
+    options {
+        timeout(time: 45, unit: 'MINUTES')
+        disableConcurrentBuilds()
+    }
+
     parameters {
         string(
             name: 'IMAGE_TAG',
@@ -10,18 +15,28 @@ pipeline {
     }
 
     environment {
-        ARM_CLIENT_ID       = credentials('azure-client-id')
-        ARM_CLIENT_SECRET   = credentials('azure-client-secret')
-        ARM_TENANT_ID       = credentials('azure-tenant-id')
-        ARM_SUBSCRIPTION_ID = credentials('azure-subscription-id')
+        ARM_CLIENT_ID         = credentials('azure-client-id')
+        ARM_CLIENT_SECRET     = credentials('azure-client-secret')
+        ARM_TENANT_ID         = credentials('azure-tenant-id')
+        ARM_SUBSCRIPTION_ID   = credentials('azure-subscription-id')
         TF_VAR_ssh_public_key = credentials('azure-ssh-public-key')
 
-        VM_USER             = 'azureuser'
-        BACKEND_IMAGE       = 'himanthatharidu/expense-tracker-backend'
-        FRONTEND_IMAGE      = 'himanthatharidu/expense-tracker-frontend'
+        VM_USER        = 'azureuser'
+        BACKEND_IMAGE  = 'himanthatharidu/expense-tracker-backend'
+        FRONTEND_IMAGE = 'himanthatharidu/expense-tracker-frontend'
     }
 
     stages {
+        stage('Validate inputs') {
+            steps {
+                script {
+                    if (!(params.IMAGE_TAG ==~ /^[A-Za-z0-9_.-]+$/)) {
+                        error('IMAGE_TAG may contain only letters, numbers, dots, underscores, or hyphens.')
+                    }
+                }
+            }
+        }
+
         stage('Checkout') {
             steps {
                 checkout scm
@@ -62,88 +77,106 @@ pipeline {
                         ).trim()
 
                         if (!(env.VM_HOST ==~ /^\d{1,3}(\.\d{1,3}){3}$/)) {
-                            error("Unexpected VM IP: ${env.VM_HOST}")
+                            error("Unexpected VM IP from Terraform: ${env.VM_HOST}")
                         }
                     }
-                    
+                    echo "Terraform returned VM address: ${env.VM_HOST}"
                 }
             }
         }
 
         stage('Deploy Docker images to VM') {
-    steps {
-        script {
-            if (!(params.IMAGE_TAG ==~ /^[A-Za-z0-9_.-]+$/)) {
-                error('IMAGE_TAG may contain only letters, numbers, dots, underscores, or hyphens.')
+            options {
+                timeout(time: 25, unit: 'MINUTES')
             }
+            steps {
+                script {
+                    withCredentials([
+                        sshUserPrivateKey(
+                            credentialsId: 'azure-vm-ssh',
+                            keyFileVariable: 'SSH_KEY',
+                            usernameVariable: 'SSH_USER'
+                        )
+                    ]) {
+                        def remote = [
+                            name: 'azure-vm',
+                            host: env.VM_HOST,
+                            user: env.SSH_USER,
+                            identityFile: env.SSH_KEY,
+                            allowAnyHosts: true,
+                            retryCount: 30,
+                            retryWaitSec: 10
+                        ]
 
-            withCredentials([
-                sshUserPrivateKey(
-                    credentialsId: 'azure-vm-ssh',
-                    keyFileVariable: 'SSH_KEY',
-                    usernameVariable: 'SSH_USER'
-                )
-            ]) {
-                def remote = [
-                    name: 'azure-vm',
-                    host: env.VM_HOST,
-                    user: env.SSH_USER,
-                    identityFile: env.SSH_KEY,
-                    allowAnyHosts: true,
-                    retryCount: 30,
-                    retryWaitSec: 10
-                ]
+                        sshCommand remote: remote, command: """
+                            set -eu
 
-                sshCommand remote: remote, command: """
-                    set -e
+                            echo 'Waiting up to 3 minutes for Docker and sudo access...'
+                            i=0
+                            while [ \$i -lt 36 ]; do
+                              if command -v docker >/dev/null 2>&1 && sudo -n docker info >/dev/null 2>&1; then
+                                break
+                              fi
+                              i=\$((i + 1))
+                              sleep 5
+                            done
 
-                    until command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; do
-                      sleep 10
-                    done
+                            if ! command -v docker >/dev/null 2>&1; then
+                              echo 'ERROR: Docker is not installed on the VM.'
+                              exit 1
+                            fi
+                            if ! sudo -n docker info >/dev/null 2>&1; then
+                              echo 'ERROR: azureuser cannot run Docker with passwordless sudo.'
+                              exit 1
+                            fi
 
-                    docker network create app-network 2>/dev/null || true
-                    docker volume create mongo_data >/dev/null
+                            sudo -n docker network create app-network >/dev/null 2>&1 || true
+                            sudo -n docker volume create mongo_data >/dev/null
 
-                    if ! docker inspect mongo >/dev/null 2>&1; then
-                      docker run -d \\
-                        --name mongo \\
-                        --restart unless-stopped \\
-                        --network app-network \\
-                        -v mongo_data:/data/db \\
-                        mongo:7
-                    else
-                      docker start mongo 2>/dev/null || true
-                    fi
+                            if ! sudo -n docker inspect mongo >/dev/null 2>&1; then
+                              echo 'Starting MongoDB...'
+                              sudo -n docker run -d \\
+                                --name mongo \\
+                                --restart unless-stopped \\
+                                --network app-network \\
+                                -v mongo_data:/data/db \\
+                                mongo:7
+                            else
+                              sudo -n docker start mongo >/dev/null 2>&1 || true
+                              sudo -n docker network connect app-network mongo >/dev/null 2>&1 || true
+                            fi
 
-                    docker pull ${env.BACKEND_IMAGE}:${params.IMAGE_TAG}
-                    docker pull ${env.FRONTEND_IMAGE}:${params.IMAGE_TAG}
+                            echo 'Pulling backend image...'
+                            sudo -n docker pull ${env.BACKEND_IMAGE}:${params.IMAGE_TAG}
+                            echo 'Pulling frontend image...'
+                            sudo -n docker pull ${env.FRONTEND_IMAGE}:${params.IMAGE_TAG}
 
-                    docker rm -f backend frontend 2>/dev/null || true
+                            echo 'Replacing backend and frontend containers...'
+                            sudo -n docker rm -f backend frontend >/dev/null 2>&1 || true
 
-                    docker run -d \\
-                      --name backend \\
-                      --restart unless-stopped \\
-                      --network app-network \\
-                      -p 5000:5000 \\
-                      -e MONGO_URI=mongodb://mongo:27017/expense-tracker \\
-                      ${env.BACKEND_IMAGE}:${params.IMAGE_TAG}
+                            sudo -n docker run -d \\
+                              --name backend \\
+                              --restart unless-stopped \\
+                              --network app-network \\
+                              -p 5000:5000 \\
+                              -e MONGO_URI=mongodb://mongo:27017/expense-tracker \\
+                              ${env.BACKEND_IMAGE}:${params.IMAGE_TAG}
 
-                    docker run -d \\
-                      --name frontend \\
-                      --restart unless-stopped \\
-                      --network app-network \\
-                      -p 80:80 \\
-                      ${env.FRONTEND_IMAGE}:${params.IMAGE_TAG}
+                            sudo -n docker run -d \\
+                              --name frontend \\
+                              --restart unless-stopped \\
+                              --network app-network \\
+                              -p 80:80 \\
+                              ${env.FRONTEND_IMAGE}:${params.IMAGE_TAG}
 
-                    test \$(docker inspect -f '{{.State.Running}}' backend) = true
-                    test \$(docker inspect -f '{{.State.Running}}' frontend) = true
-
-                    docker ps
-                """
+                            sudo -n docker inspect -f '{{.State.Running}}' backend | grep -qx true
+                            sudo -n docker inspect -f '{{.State.Running}}' frontend | grep -qx true
+                            sudo -n docker ps
+                        """
+                    }
+                }
             }
         }
-    }
-}
     }
 
     post {
@@ -151,7 +184,9 @@ pipeline {
             echo "Terraform apply and Docker deployment completed for tag ${params.IMAGE_TAG}."
         }
         failure {
-            echo 'Pipeline failed. Check the failed stage and its console output.'
+            echo 'Pipeline failed. Check the first failing stage and its console output.'
         }
     }
 }
+
+
