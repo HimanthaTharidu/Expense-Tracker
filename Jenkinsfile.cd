@@ -1,39 +1,126 @@
-pipelines{
+pipeline {
     agent any
+
+    parameters {
+        string(
+            name: 'IMAGE_TAG',
+            defaultValue: 'latest',
+            description: 'Tag to deploy for both Docker images'
+        )
+    }
 
     environment {
         ARM_CLIENT_ID       = credentials('azure-client-id')
         ARM_CLIENT_SECRET   = credentials('azure-client-secret')
         ARM_TENANT_ID       = credentials('azure-tenant-id')
         ARM_SUBSCRIPTION_ID = credentials('azure-subscription-id')
+
+        VM_USER             = 'azureuser'
+        BACKEND_IMAGE       = 'himanthatharidu/expense-tracker-backend'
+        FRONTEND_IMAGE      = 'himanthatharidu/expense-tracker-frontend'
     }
 
-    stages{
+    stages {
         stage('Checkout') {
             steps {
                 checkout scm
             }
         }
-        stage('Terraform Init'){
-            steps{
-                bat 'Building...'
+
+        stage('Terraform Init') {
+            steps {
+                dir('terraform') {
+                    bat 'terraform init'
+                }
             }
         }
-        stage('Terraform Plan'){
-            steps{
-                echo 'Testing...'
+
+        stage('Terraform Plan') {
+            steps {
+                dir('terraform') {
+                    bat 'terraform plan -out=tfplan'
+                }
             }
         }
-        stage('Terraform Apply'){
-            steps{
-                echo 'Deploying...'
+
+        stage('Terraform Apply') {
+            steps {
+                dir('terraform') {
+                    bat 'terraform apply -auto-approve tfplan'
+                }
+            }
+        }
+
+        stage('Get VM IP') {
+            steps {
+                dir('terraform') {
+                    script {
+                        env.VM_HOST = bat(
+                            script: 'terraform output -raw vm_public_ip',
+                            returnStdout: true
+                        ).trim()
+                    }
+                    echo "Terraform returned VM address: ${env.VM_HOST}"
+                }
+            }
+        }
+
+        stage('Deploy Docker images to VM') {
+            steps {
+                script {
+                    if (!(params.IMAGE_TAG ==~ /^[A-Za-z0-9_.-]+$/)) {
+                        error('IMAGE_TAG may contain only letters, numbers, dots, underscores, or hyphens.')
+                    }
+
+                    def remote = [
+                        name: 'azure-vm',
+                        host: env.VM_HOST,
+                        user: env.VM_USER,
+                        credentialsId: 'azure-vm-ssh',
+                        allowAnyHosts: true
+                    ]
+
+                    sshCommand remote: remote, command: """
+                        set -e
+
+                        docker pull ${env.BACKEND_IMAGE}:${params.IMAGE_TAG}
+                        docker pull ${env.FRONTEND_IMAGE}:${params.IMAGE_TAG}
+
+                        docker network create app-network 2>/dev/null || true
+
+                        docker rm -f backend frontend 2>/dev/null || true
+
+                        docker run -d \\
+                          --name backend \\
+                          --restart unless-stopped \\
+                          --network app-network \\
+                          -p 5000:5000 \\
+                          -e MONGO_URI=mongodb://mongo:27017/expense-tracker \\
+                          ${env.BACKEND_IMAGE}:${params.IMAGE_TAG}
+
+                        docker run -d \\
+                          --name frontend \\
+                          --restart unless-stopped \\
+                          --network app-network \\
+                          -p 80:80 \\
+                          ${env.FRONTEND_IMAGE}:${params.IMAGE_TAG}
+
+                        test \$(docker inspect -f '{{.State.Running}}' backend) = true
+                        test \$(docker inspect -f '{{.State.Running}}' frontend) = true
+
+                        docker ps
+                    """
+                }
             }
         }
     }
 
-    post{
-        success { bat  "CD PASSED - infranstructure provisioned" }
-        failure { bat  "CD FAILED" }
-
+    post {
+        success {
+            echo "Terraform apply and Docker deployment completed for tag ${params.IMAGE_TAG}."
+        }
+        failure {
+            echo 'Pipeline failed. Check the failed stage and its console output.'
+        }
     }
 }
