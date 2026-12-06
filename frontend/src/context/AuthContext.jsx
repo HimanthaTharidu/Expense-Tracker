@@ -9,19 +9,39 @@ export const AuthProvider = ({ children }) => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let active = true;
     const storedToken = localStorage.getItem("token");
-    if (!storedToken) {
+
+    if (!storedToken || storedToken === "undefined" || storedToken === "null") {
+      localStorage.removeItem("token");
+      setToken(null);
       setLoading(false);
-      return;
+      return () => {
+        active = false;
+      };
     }
 
     api
       .get("/auth/me")
-      .then((res) => setUser(res.data))
-      .catch(() => {
-        (localStorage.removeItem("token"), setUser(null), setToken(null));
+      .then((res) => {
+        if (active && localStorage.getItem("token") === storedToken) {
+          setUser(res.data);
+        }
       })
-      .finally(() => setLoading(false));
+      .catch(() => {
+        if (active && localStorage.getItem("token") === storedToken) {
+          localStorage.removeItem("token");
+          setUser(null);
+          setToken(null);
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   const login = (userData, jwtToken) => {
