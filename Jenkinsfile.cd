@@ -67,53 +67,79 @@ pipeline {
         }
 
         stage('Deploy Docker images to VM') {
-            steps {
-                script {
-                    if (!(params.IMAGE_TAG ==~ /^[A-Za-z0-9_.-]+$/)) {
-                        error('IMAGE_TAG may contain only letters, numbers, dots, underscores, or hyphens.')
-                    }
+    steps {
+        script {
+            if (!(params.IMAGE_TAG ==~ /^[A-Za-z0-9_.-]+$/)) {
+                error('IMAGE_TAG may contain only letters, numbers, dots, underscores, or hyphens.')
+            }
 
-                    def remote = [
-                        name: 'azure-vm',
-                        host: env.VM_HOST,
-                        user: env.VM_USER,
-                        credentialsId: 'azure-vm-ssh',
-                        allowAnyHosts: true
-                    ]
+            withCredentials([
+                sshUserPrivateKey(
+                    credentialsId: 'azure-vm-ssh',
+                    keyFileVariable: 'SSH_KEY',
+                    usernameVariable: 'SSH_USER'
+                )
+            ]) {
+                def remote = [
+                    name: 'azure-vm',
+                    host: env.VM_HOST,
+                    user: env.SSH_USER,
+                    identityFile: env.SSH_KEY,
+                    allowAnyHosts: true,
+                    retryCount: 30,
+                    retryWaitSec: 10
+                ]
 
-                    sshCommand remote: remote, command: """
-                        set -e
+                sshCommand remote: remote, command: """
+                    set -e
 
-                        docker pull ${env.BACKEND_IMAGE}:${params.IMAGE_TAG}
-                        docker pull ${env.FRONTEND_IMAGE}:${params.IMAGE_TAG}
+                    until command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; do
+                      sleep 10
+                    done
 
-                        docker network create app-network 2>/dev/null || true
+                    docker network create app-network 2>/dev/null || true
+                    docker volume create mongo_data >/dev/null
 
-                        docker rm -f backend frontend 2>/dev/null || true
+                    if ! docker inspect mongo >/dev/null 2>&1; then
+                      docker run -d \\
+                        --name mongo \\
+                        --restart unless-stopped \\
+                        --network app-network \\
+                        -v mongo_data:/data/db \\
+                        mongo:7
+                    else
+                      docker start mongo 2>/dev/null || true
+                    fi
 
-                        docker run -d \\
-                          --name backend \\
-                          --restart unless-stopped \\
-                          --network app-network \\
-                          -p 5000:5000 \\
-                          -e MONGO_URI=mongodb://mongo:27017/expense-tracker \\
-                          ${env.BACKEND_IMAGE}:${params.IMAGE_TAG}
+                    docker pull ${env.BACKEND_IMAGE}:${params.IMAGE_TAG}
+                    docker pull ${env.FRONTEND_IMAGE}:${params.IMAGE_TAG}
 
-                        docker run -d \\
-                          --name frontend \\
-                          --restart unless-stopped \\
-                          --network app-network \\
-                          -p 80:80 \\
-                          ${env.FRONTEND_IMAGE}:${params.IMAGE_TAG}
+                    docker rm -f backend frontend 2>/dev/null || true
 
-                        test \$(docker inspect -f '{{.State.Running}}' backend) = true
-                        test \$(docker inspect -f '{{.State.Running}}' frontend) = true
+                    docker run -d \\
+                      --name backend \\
+                      --restart unless-stopped \\
+                      --network app-network \\
+                      -p 5000:5000 \\
+                      -e MONGO_URI=mongodb://mongo:27017/expense-tracker \\
+                      ${env.BACKEND_IMAGE}:${params.IMAGE_TAG}
 
-                        docker ps
-                    """
-                }
+                    docker run -d \\
+                      --name frontend \\
+                      --restart unless-stopped \\
+                      --network app-network \\
+                      -p 80:80 \\
+                      ${env.FRONTEND_IMAGE}:${params.IMAGE_TAG}
+
+                    test \\$(docker inspect -f '{{.State.Running}}' backend) = true
+                    test \\$(docker inspect -f '{{.State.Running}}' frontend) = true
+
+                    docker ps
+                """
             }
         }
+    }
+}
     }
 
     post {
