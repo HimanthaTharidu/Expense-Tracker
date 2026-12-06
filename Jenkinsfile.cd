@@ -57,11 +57,13 @@ pipeline {
                 dir('terraform') {
                     script {
                         env.VM_HOST = bat(
-                            script: 'terraform output -raw vm_public_ip',
+                            script: '@terraform output -raw vm_public_ip',
                             returnStdout: true
                         ).trim()
                     }
-                    echo "Terraform returned VM address: ${env.VM_HOST}"
+                    if (!(env.VM_HOST ==~ /^\d{1,3}(\.\d{1,3}){3}$/)) {
+                        error("Terraform returned an unexpected VM address: ${env.VM_HOST}")
+                    }
                 }
             }
         }
