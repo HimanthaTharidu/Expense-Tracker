@@ -14,6 +14,7 @@ pipeline {
         ARM_CLIENT_SECRET   = credentials('azure-client-secret')
         ARM_TENANT_ID       = credentials('azure-tenant-id')
         ARM_SUBSCRIPTION_ID = credentials('azure-subscription-id')
+        TF_VAR_ssh_public_key = credentials('azure-ssh-public-key')
 
         VM_USER             = 'azureuser'
         BACKEND_IMAGE       = 'himanthatharidu/expense-tracker-backend'

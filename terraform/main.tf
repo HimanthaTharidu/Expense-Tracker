@@ -17,6 +17,6 @@ module "vm" {
   location            = module.resource_group.location
   resource_group_name = module.resource_group.name
   nic_id              = module.network.nic_id
-  ssh_public_key_path = pathexpand(var.ssh_public_key_path)
   cloud_init_path     = "${path.module}/cloud-init.yaml"
+  ssh_public_key      = var.ssh_public_key
 }
