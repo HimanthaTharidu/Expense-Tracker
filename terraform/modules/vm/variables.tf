@@ -19,8 +19,9 @@ variable "vm_size" {
   default = "Standard_B1s"
 }
 
-variable "ssh_public_key_path" {
+variable "ssh_public_key" {
   type = string
+  description = "Public SSH key for the VM login"
 }
 
 variable "cloud_init_path" {
