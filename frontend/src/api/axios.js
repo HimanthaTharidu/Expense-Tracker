@@ -4,11 +4,10 @@ const api = axios.create({
   baseURL: "/api",
 });
 
-api.interceptors.request.use((config) => {
-  const token = localStorage.getItem("token");
-  if (token) config.headers.Authorization = `Bearer ${token}`;
-  return config;
-});
+const token = localStorage.getItem("token");
+if (token && token !== "undefined" && token !== "null") {
+  config.headers.Authorization = `Bearer ${token}`;
+}
 
 
 export default api;
