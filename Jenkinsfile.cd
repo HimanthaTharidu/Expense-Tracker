@@ -131,8 +131,8 @@ pipeline {
                       -p 80:80 \\
                       ${env.FRONTEND_IMAGE}:${params.IMAGE_TAG}
 
-                    test \\$(docker inspect -f '{{.State.Running}}' backend) = true
-                    test \\$(docker inspect -f '{{.State.Running}}' frontend) = true
+                    test \$(docker inspect -f '{{.State.Running}}' backend) = true
+                    test \$(docker inspect -f '{{.State.Running}}' frontend) = true
 
                     docker ps
                 """
