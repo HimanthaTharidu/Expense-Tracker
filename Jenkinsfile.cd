@@ -96,6 +96,10 @@ pipeline {
                             credentialsId: 'azure-vm-ssh',
                             keyFileVariable: 'SSH_KEY',
                             usernameVariable: 'SSH_USER'
+                        ),
+                        file(
+                            credentialsId: 'backend-env-file',
+                            variable: 'BACKEND_ENV_FILE'
                         )
                     ]) {
                         def remote = [
@@ -107,6 +111,19 @@ pipeline {
                             retryCount: 30,
                             retryWaitSec: 10
                         ]
+
+                        echo 'Uploading backend environment file from Jenkins Credentials...'
+                        sshPut remote: remote,
+                            from: env.BACKEND_ENV_FILE,
+                            into: '/tmp/backend.env'
+
+                        sshCommand remote: remote, command: '''
+                            set -eu
+                            sudo -n install -d -m 700 /etc/expense-tracker
+                            sudo -n install -o root -g root -m 600 \
+                              /tmp/backend.env /etc/expense-tracker/backend.env
+                            rm -f /tmp/backend.env
+                        '''
 
                         sshCommand remote: remote, command: """
                             set -eu
@@ -159,6 +176,7 @@ pipeline {
                               --restart unless-stopped \\
                               --network app-network \\
                               -p 5000:5000 \\
+                              --env-file /etc/expense-tracker/backend.env \\
                               -e MONGO_URI=mongodb://mongo:27017/expense-tracker \\
                               ${env.BACKEND_IMAGE}:${params.IMAGE_TAG}
 
@@ -188,5 +206,3 @@ pipeline {
         }
     }
 }
-
-
