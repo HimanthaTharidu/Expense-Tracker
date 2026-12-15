@@ -1,54 +1,70 @@
 pipeline {
-    agent any
+    agent { label 'rootless-docker'}
+    tools { nodejs 'node20' }
+
+    triggers {
+        pollSCM('H/5 * * * *')
+    }
 
     environment {
         DOCKERHUB_CREDENTIALS = credentials('dockerhub-creds')
         DOCKERHUB_USERNAME = 'himanthatharidu'
     }
+
     stages {
-        stage('SCM Checkout') {
+        stage('Checkout') {
             steps {
                 checkout scm
             }
         }
+        stage('Install & Test Backend') {
+            steps {
+                dir('backend') {
+                    sh 'npm ci'
+                    sh 'npm test'
+                }
+            }
+        }
+        stage('Install & Build Frontend') {
+            steps {
+                dir('frontend') {
+                    sh 'npm ci'
+                    sh 'npm run build'
+                }
+            }
+        }
         stage('Build Backend Docker Image') {
             steps {
-                bat 'docker build -t %DOCKERHUB_USERNAME%/expense-tracker-backend:latest ./backend'
+                sh 'docker build -t $DOCKERHUB_USERNAME/expense-tracker-backend:latest ./backend'
             }
         }
         stage('Build Frontend Docker Image') {
             steps {
-                bat 'docker build -t %DOCKERHUB_USERNAME%/expense-tracker-frontend:latest ./frontend'
+                sh 'docker build -t $DOCKERHUB_USERNAME/expense-tracker-frontend:latest ./frontend'
             }
         }
-        stage ('Login to Docker Hub'){
+        stage('Login to Docker Hub') {
             steps {
-                bat 'docker login -u %DOCKERHUB_CREDENTIALS_USR% -p %DOCKERHUB_CREDENTIALS_PSW%'
+                sh 'docker login -u $DOCKERHUB_CREDENTIALS_USR -p $DOCKERHUB_CREDENTIALS_PSW'
             }
         }
-        stage ('Push Images') {
+        stage('Push Images') {
             steps {
-                bat 'docker push %DOCKERHUB_USERNAME%/expense-tracker-backend:latest'
-                bat 'docker push %DOCKERHUB_USERNAME%/expense-tracker-frontend:latest'
+                sh 'docker push $DOCKERHUB_USERNAME/expense-tracker-backend:latest'
+                sh 'docker push $DOCKERHUB_USERNAME/expense-tracker-frontend:latest'
             }
         }
-        // stage ('Deploy'){
-        //     steps {
-        //         bat 'docker compose down'
-        //         bat 'docker compose up -d --build'
-        //     }
-        // }
     }
 
     post {
         success {
-            echo 'CD PASSED - images pushed and stack deployed'
+            echo 'CI/CD PASSED - tests passed, images pushed'
         }
         failure {
-            echo 'CD FAILED'
+            echo 'CI/CD FAILED'
         }
         always {
-            bat 'docker logout'
+            sh 'docker logout'
         }
     }
 }
